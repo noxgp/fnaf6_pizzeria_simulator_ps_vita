@@ -1,0 +1,19 @@
+# build output
+build/
+fnafps
+*.o
+*.velf
+*.elf
+*.vpk
+__pycache__/
+save/
+
+# game files: never commit these
+*.apk
+*.ccn
+*.pak
+fnafps_data/
+game/
+s[0-9][0-9][0-9][0-9].ogg
+s[0-9][0-9][0-9][0-9].wav
+s[0-9][0-9][0-9][0-9].mp3
