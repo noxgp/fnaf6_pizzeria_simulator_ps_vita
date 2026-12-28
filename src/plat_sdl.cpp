@@ -816,7 +816,8 @@ static void touchUp(int id) {
 
 // scripted input for headless testing: lines "ms tap x y" / "ms down x y" / "ms up" / "ms key vk 0/1" / "ms shot file"
 struct ScriptEv { int t; std::string cmd; int a, b; std::string s; };
-static std::vector<ScriptEv> script; static size_t scriptPos = 0;
+static std::vector<ScriptEv> script; static int scriptGoto = -1;   // test scripts: jump to a frame
+static size_t scriptPos = 0;
 void loadScript(const char* p) {
     FILE* f = fopen(p, "r"); if (!f) return;
     char line[512];
@@ -840,6 +841,7 @@ bool scriptStep(int64_t tms, bool& wantShot, std::string& shotName) {
         else if (e.cmd == "key") { if (e.a >= 0 && e.a < 256) vk[e.a] = e.b != 0; }
         else if (e.cmd == "shot") { wantShot = true; shotName = e.s; }
         else if (e.cmd == "dump") { wantShot = true; shotName = "DUMP"; }
+        else if (e.cmd == "goto") scriptGoto = e.a;
         else if (e.cmd == "quit") quitReq = true;
         else if (e.cmd == "stick") { pad_.lx = e.a / 100.f; pad_.ly = e.b / 100.f; }
         else if (e.cmd == "pad") {
@@ -989,7 +991,7 @@ static Obj* findObj(Run* rh, const char* name, bool needVisible) {
 // where an object is on the screen, with its layer's scrolling
 static void objScreenBox(Run* rh, Obj* o, float& x1, float& y1, float& x2, float& y2) {
     int a, b, c, d; rh->bboxRaw(o, a, b, c, d);
-    float ox = 0, oy = 0;
+    float ox = (float)rh->winX, oy = (float)rh->winY;
     if (!(o->def->oeFlags & 2048) && o->layer >= 0 && o->layer < (int)rh->fr->layers.size()) {
         LayerDef& ld = rh->fr->layers[o->layer];
         ox = (ld.options & 1) ? rh->winX * ld.xCoef : (float)rh->winX; oy = (ld.options & 2) ? rh->winY * ld.yCoef : (float)rh->winY;
@@ -1064,6 +1066,7 @@ static void drawNav() {
 static void controlButtons(Run* rh) {
     using namespace plat;
     if (!rh->fr) return;
+    if (scriptGoto >= 0) { rh->nextFrame = scriptGoto; scriptGoto = -1; }
     auto pressed = [&](bool PadState::*b) { return pad_.*b && !(prevPad.*b); };
     if (pendTap > 0 && --pendTap == 0) tapAt(-16, pendX, pendY);
     if (pendUp > 0 && --pendUp == 0) holdAt(-12, 0, 0, false);
@@ -1109,14 +1112,40 @@ static void controlButtons(Run* rh) {
         return;
     }
     holdAt(-13, 0, 0, false); holdAt(-14, 0, 0, false); holdAt(-15, 0, 0, false);
-    static int kindFrame = -1; static bool office = false, blueprint = false;
+    static int kindFrame = -1; static bool office = false, blueprint = false, salvage = false;
     if (kindFrame != rh->frameIndex) {
         kindFrame = rh->frameIndex;
         office = findObj(rh, "office", false) && findObj(rh, "screen status", false);
         blueprint = findObj(rh, "scroll", false) && findObj(rh, "to catalog", false);
+        salvage = findObj(rh, "form.Active", false) && findObj(rh, "quietView.Active", false);
+        holdAt(-22, 0, 0, false);
     }
     const bool menu = !office && !blueprint;
     std::vector<NavItem> items = navItems(rh, ois);
+    // ---- salvage room: down picks up the checklist (D-pad + X tick the boxes, O puts it away), X fires the taser, triangle pauses.
+    // The two choices before the salvage starts are picked like any other menu.
+    if (salvage) {
+        if (pressed(&PadState::triangle)) tapObj(rh, findObj(rh, "HUDPlayPause.Active", true));
+        if (!findObj(rh, "throw it back", true)) {
+            Obj* vs = findObj(rh, "view stage", false); const int stage = vs ? vs->cval.getInt() : 0;   // 0 room, 2 checklist, 1/3 moving
+            static int paperTouch = 0; static bool wasDown = false;
+            if (paperTouch > 0 && --paperTouch == 0) holdAt(-22, 0, 0, false);
+            const bool dn = pad_.down || sD;
+            const bool flip = (stage == 0 && dn && !wasDown) || (stage == 2 && pressed(&PadState::circle));
+            wasDown = dn;
+            if (flip && !paperTouch) { holdAt(-22, rh->app->w * 0.5f, rh->app->h - 40.f, true); paperTouch = 4; }
+            if (stage != 2) {
+                if (pressed(&PadState::cross) && !cursorMode) { Obj* skip = findObj(rh, "skip", true); tapObj(rh, skip ? skip : findObj(rh, "HUDShock.Active", true)); }
+                if (!cursorMode) { gNavOn = false; return; }
+            } else {   // the 15 boxes on the paper (an empty box is an invisible object)
+                items.clear();
+                for (Obj* o : rh->objects) if (!o->dead && o->def->name == "checkmark.Active") {
+                    NavItem it; it.o = o; objScreenBox(rh, o, it.x1, it.y1, it.x2, it.y2); it.cx = (it.x1 + it.x2) / 2; it.cy = (it.y1 + it.y2) / 2; items.push_back(it);
+                }
+            }
+        } else holdAt(-22, 0, 0, false);
+        items.erase(std::remove_if(items.begin(), items.end(), [](NavItem& it) { return it.o->def->name == "HUDPlayPause.Active"; }), items.end());
+    }
     // ---- open windows in blueprint mode: only their own buttons can be selected
     static int modal = 0; int nowModal = 0;
     if (blueprint) {
@@ -1257,7 +1286,7 @@ void Run::draw() {
             int op = 255 - o->blend;
             if (op <= 0) continue;
             bool indep = (o->def->oeFlags & 2048) != 0;
-            float x = o->x - (indep ? 0 : ox), y = o->y - (indep ? 0 : oy);
+            float x = o->x - (indep ? (float)winX : ox), y = o->y - (indep ? (float)winY : oy);
             bool add = (o->ink & 0xFF) == 9;
             uint32_t rgb = 0xFFFFFF;
             if (o->ink & 0x1000) { uint32_t p = (uint32_t)o->inkParam; rgb = ((p & 0xFF) << 16) | (p & 0xFF00) | ((p >> 16) & 0xFF); }

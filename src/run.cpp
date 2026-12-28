@@ -1,4 +1,6 @@
 // FNaF 6: Pizzeria Simulator Vita port - runtime core: frames, objects, selection, expressions, animation
+#include <chrono>
+#include <cstdlib>
 #include "run.hpp"
 #include <cstdarg>
 
@@ -68,7 +70,14 @@ bool Run::init(App* a) {
     gvals = app->globalValuesInit;
     gstrs = app->globalStringsInit;
     gRun = this;
-    rndSeed = (uint32_t)now_ms();
+    // Seed from the wall clock and the time since start. The time since start alone is always
+    // a small number here, which made the first random value of every launch nearly the same.
+    {
+        uint64_t t = (uint64_t)std::chrono::system_clock::now().time_since_epoch().count() ^ ((uint64_t)now_ms() << 20);
+        t ^= t >> 33; t *= 0xff51afd7ed558ccdULL; t ^= t >> 33;
+        rndSeed = (uint32_t)t;
+        if (const char* e = getenv("FNAF_SEED")) rndSeed = (uint32_t)strtoul(e, nullptr, 10);
+    }
     return true;
 }
 
@@ -237,7 +246,7 @@ void Run::startFrame(int index) {
     objects.clear(); destroyQueue.clear();
     for (OIL* l : oilList) delete l;
     oils.clear(); oilList.clear(); qualCache.clear();
-    timer = 0; loopCount = 0; evtCount = 0; zCounter = 0; winX = 0; winY = 0;
+    timer = 0; loopCount = 0; evtCount = 0; zCounter = 0; winX = winY = dispX = dispY = 0;
     timerEvents.clear(); forEachLists.clear(); forEachCur.clear();
     loopIndex.clear(); loopStopped.clear();
     grp.clear(); topList.clear(); childLists.clear(); loopTriggers.clear();
@@ -673,7 +682,11 @@ Value Run::evalToken() {
                 case 16: { if (!o) return Value(0); Value* p = objValue(o, t.num); return p ? *p : Value(0); }
                 case 19: { if (!o) return Value(""); std::string* s = objString(o, t.num); return Value(s ? *s : std::string("")); }
                 case 20: return Value(std::string("Arial"));
-                case 21: return Value(o ? 12 : 0);
+                case 21: {   // font size, as the text is drawn
+                    if (!o) return Value(0);
+                    if (o->textFont >= 0x10000) return Value(o->textFont >> 16);
+                    auto f = app->fonts.find(o->textFont); return Value(f != app->fonts.end() ? (int)f->second.height : 12);
+                }
                 case 27: return Value(o ? o->blend : 0);
                 case 30: { Value i = nextParam(); if (!o) return Value(0); Value* p = objValue(o, i.getInt()); return p ? *p : Value(0); }
                 case 31: { Value i = nextParam(); if (!o) return Value(""); std::string* s = objString(o, i.getInt()); return Value(s ? *s : std::string("")); }
@@ -748,7 +761,14 @@ static void counterDigitsSize(Obj* o, int& w, int& h) {
 }
 void Run::bbox(Obj* o, int& x1, int& y1, int& x2, int& y2) {
     bboxRaw(o, x1, y1, x2, y2);
-    if (o->def->oeFlags & 2048) { x1 += winX; x2 += winX; y1 += winY; y2 += winY; }
+}
+// Move the view. Objects that follow the screen (flag 2048) keep frame coordinates like everything else and are
+// carried along with the view, exactly as Fusion does, so events can compare their X/Y with positions in the frame.
+void Run::setWindow(int x, int y) {
+    int dx = x - winX, dy = y - winY;
+    winX = x; winY = y;
+    if (!dx && !dy) return;
+    for (Obj* o : objects) if (!o->dead && (o->def->oeFlags & 2048)) { o->x += dx; o->y += dy; o->fx += dx; o->fy += dy; o->mtXO += dx; o->mtXD += dx; o->mtYO += dy; o->mtYD += dy; }
 }
 void Run::bboxRaw(Obj* o, int& x1, int& y1, int& x2, int& y2) {
     if ((o->type == 2 || o->type >= 32) && o->img >= 0) {
@@ -794,8 +814,8 @@ bool Run::collide(Obj* a, Obj* b) {
     bool fa = fine(a), fb = fine(b);
     if (!fa && !fb) return true;
     int x1 = std::max(ax1, bx1), x2 = std::min(ax2, bx2), y1 = std::max(ay1, by1), y2 = std::min(ay2, by2);
-    int aox = a->x + ((a->def->oeFlags & 2048) ? winX : 0), aoy = a->y + ((a->def->oeFlags & 2048) ? winY : 0);
-    int box_ = b->x + ((b->def->oeFlags & 2048) ? winX : 0), boy = b->y + ((b->def->oeFlags & 2048) ? winY : 0);
+    int aox = a->x, aoy = a->y;
+    int box_ = b->x, boy = b->y;
     int step = ((x2 - x1) * (y2 - y1) > 40000) ? 2 : 1;
     for (int y = y1; y < y2; y += step) for (int x = x1; x < x2; x += step) {
         if (fa) { int lx = (int)floorf((x - aox) / a->scaleX + a->hotX), ly = (int)floorf((y - aoy) / a->scaleY + a->hotY); if (!gfx::alphaAt(a->img, lx, ly)) continue; }
@@ -816,7 +836,7 @@ bool Run::pointIn(Obj* o, int px, int py) {
     int x1, y1, x2, y2; bbox(o, x1, y1, x2, y2);
     if (px < x1 || px >= x2 || py < y1 || py >= y2) return false;
     if ((o->type == 2) && o->img >= 0 && o->angle == 0 && o->scaleX != 0 && o->scaleY != 0) {
-        int ox = o->x + ((o->def->oeFlags & 2048) ? winX : 0), oy = o->y + ((o->def->oeFlags & 2048) ? winY : 0);
+        int ox = o->x, oy = o->y;
         int lx = (int)((px - ox) / o->scaleX + o->hotX), ly = (int)((py - oy) / o->scaleY + o->hotY);
         return gfx::alphaAt(o->img, lx, ly);
     }
@@ -976,8 +996,6 @@ void Run::shoot(Obj* o, Param& p, bool toward, int tx, int ty) {
     x = p.posX; y = p.posY; d = p.posDir;
     if (p.posParent != -1) {
         x += o->x; y += o->y;
-        if (o->def->oeFlags & 2048) { x += winX; y += winY; }
-        OIDef* cd = app->oi(p.cdpOi); if (cd && (cd->oeFlags & 2048)) { x -= winX; y -= winY; }
     }
     Obj* b = createObject(p.cdpOi, x, y, o->layer, p.cdpHFII);
     if (!b) return;

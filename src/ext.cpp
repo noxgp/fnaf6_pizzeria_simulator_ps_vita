@@ -410,8 +410,12 @@ struct ExtLayer : ExtBase {
 struct ExtAndroidPlus : ExtBase {
     Value expression(Run* rh, int num) override {
         switch (num) {
-            case 4: case 37: return Value(rh->displayW);
-            case 5: case 38: return Value(rh->displayH);
+            // physical size of the screen in inches (PS Vita: 5" OLED, 16:9). The game sizes its on-screen joystick and
+            // buttons as 0.3 inch; returning pixels here shrank the joystick to one pixel and it let go at once.
+            case 4: return Value(4.36);
+            case 5: return Value(2.45);
+            case 37: return Value(rh->displayW);
+            case 38: return Value(rh->displayH);
         }
         return Value(0);
     }
@@ -453,8 +457,7 @@ struct ExtPerspective : ExtBase {
         return a - (a - b) * (1.0 - v);
     }
     bool screenRect(Run* rh, int& sx, int& sy) {
-        bool indep = (ho->def->oeFlags & 2048) != 0;
-        sx = ho->x - (indep ? 0 : rh->winX); sy = ho->y - (indep ? 0 : rh->winY);
+        sx = ho->x - rh->winX; sy = ho->y - rh->winY;
         return true;
     }
     // frame position -> where it shows up after the warp

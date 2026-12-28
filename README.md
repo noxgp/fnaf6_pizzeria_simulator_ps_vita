@@ -24,6 +24,7 @@ The game is played on the touch screen, like on Android. On top of that:
 | ○ | Back / close the window |
 | Left stick | Arcade joystick; look around the pizzeria; turn left / right in the office |
 | □ / △ | Office: computer / fan on and off |
+| Salvage room | Down: pick up the checklist (D-pad + ✕ tick a box, ○ puts it away); △ plays the next audio prompt; ✕ fires the taser |
 | Select | Office: mute the voice |
 | R1 + right stick | Move a cursor, R1 or ✕ taps where it points |
 | Start | Skip / leave, where the game allows it |

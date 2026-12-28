@@ -213,6 +213,7 @@ struct Run {
     void layerAdjust(Obj* o, int& px, int& py);   // screen point in frame coords -> coords of the object's layer
     void bbox(Obj* o, int& x1, int& y1, int& x2, int& y2);
     void bboxRaw(Obj* o, int& x1, int& y1, int& x2, int& y2);
+    void setWindow(int x, int y);
     int  objWidth(Obj* o);
     int  objHeight(Obj* o);
     void moveObjects();
@@ -225,7 +226,8 @@ struct Run {
     void setCounter(Obj* o, const Value& v);
     void resortZ();
     int zCounter = 0;
-    int winX = 0, winY = 0;
+    int winX = 0, winY = 0;       // where the view is
+    int dispX = 0, dispY = 0;     // where the events want it at the end of this tick
     struct Bkd { int x, y, w, h, img, layer, obstacle, type; int color; short oi; };
     std::vector<Bkd> backdrops;
     std::vector<std::pair<int, std::vector<Obj*>>> forEachPending;

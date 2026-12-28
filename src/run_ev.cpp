@@ -31,7 +31,6 @@ static bool readPosition(Run* rh, Param& p, int& x, int& y, int& layer, int& dir
         Obj* par = rh->exprObject(p.posParent);
         if (!par) return false;
         x += par->x; y += par->y;
-        if (par->def->oeFlags & 2048) { x += rh->winX; y += rh->winY; }   // parent follows the screen: its x/y are screen coords
         if (layer == -1 || true) layer = par->layer;
         if (p.posFlags & 2) {   // relative to the parent's action point
             const ImgInfo* ii = par->img >= 0 ? gfx::info(par->img) : nullptr;
@@ -212,13 +211,13 @@ bool Run::evalCond(Evt& c, bool first) {
             case CODE(-6, -2): return R(keys[keyFromParam(c.p[0])]);
             case CODE(-6, -4): {   // mouse over object
                 int mx = mouseX, my = mouseY;
-                return filter(c.p[0].oi, neg, [&](Obj* o) { return o->visible && o->shown && pointIn(o, mx, my); });
+                return filter(c.p[0].oi, neg, [&](Obj* o) { return o->visible && o->shown && layerOn(o) && pointIn(o, mx, my); });
             }
             case CODE(-6, -5): return R(clickCount > 0 && (c.p[0].s1 & 0xFF) == 0);
             case CODE(-6, -7): {   // click on object
                 if (!(clickCount > 0 && (c.p[0].s1 & 0xFF) == 0)) return false;
                 int mx = mouseX, my = mouseY;
-                return filter(c.p[1].oi, false, [&](Obj* o) { return o->visible && o->shown && pointIn(o, mx, my); });
+                return filter(c.p[1].oi, false, [&](Obj* o) { return o->visible && o->shown && layerOn(o) && pointIn(o, mx, my); });
             }
             default: break;
         }
@@ -468,14 +467,12 @@ void Run::execAction(Evt& a) {
             case CODE(-3, 7): {  // center display
                 int x, y, l, d;
                 if (readPosition(this, a.p[0], x, y, l, d)) {
-                    winX = x - app->w / 2; winY = y - app->h / 2;
-                    winX = std::max(0, std::min(winX, fr->w - app->w));
-                    winY = std::max(0, std::min(winY, fr->h - app->h));
+                    dispX = std::max(0, std::min(x - app->w / 2, fr->w - app->w)); dispY = std::max(0, std::min(y - app->h / 2, fr->h - app->h));
                 }
                 return;
             }
-            case CODE(-3, 8): winX = std::max(0, std::min(evalInt(a.p[0]) - app->w / 2, fr->w - app->w)); return;
-            case CODE(-3, 9): winY = std::max(0, std::min(evalInt(a.p[0]) - app->h / 2, fr->h - app->h)); return;
+            case CODE(-3, 8): dispX = std::max(0, std::min(evalInt(a.p[0]) - app->w / 2, fr->w - app->w)); return;
+            case CODE(-3, 9): dispY = std::max(0, std::min(evalInt(a.p[0]) - app->h / 2, fr->h - app->h)); return;
             case CODE(-4, 1): {
                 TimerEvt t; t.name = evalStr(a.p[1]); t.at = timer + a.p[0].i1; t.loops = 1; t.every = 0;
                 timerEvents.push_back(t); return;
@@ -487,7 +484,6 @@ void Run::execAction(Evt& a) {
                 if (!d) { LOG("create by name: no object %s\n", nm.c_str()); return; }
                 int x, y, l, dd;
                 if (!readPosition(this, a.p[1], x, y, l, dd)) return;
-                if (a.p[1].posParent != -1 && (d->oeFlags & 2048)) { x -= winX; y -= winY; }
                 Obj* o = createObject(d->handle, x, y, l, -1);
                 if (o) addCreated(d->handle, o);
                 return;
@@ -496,7 +492,7 @@ void Run::execAction(Evt& a) {
                 Param& p = a.p[0];
                 int x, y, l, d;
                 if (!readPosition(this, p, x, y, l, d)) return;
-                if (p.posParent != -1) { OIDef* cd = app->oi(p.cdpOi); if (cd && (cd->oeFlags & 2048)) { x -= winX; y -= winY; } }
+                if (p.posParent == -1 && (winX || winY) && getenv("FNAF_ABSLOG")) { OIDef* cd = app->oi(p.cdpOi); if (cd && (cd->oeFlags & 2048)) LOG("ABS create %s at %d,%d win %d,%d\n", cd->name.c_str(), x, y, winX, winY); }
                 Obj* o = createObject(p.cdpOi, x, y, l, p.cdpHFII);
                 if (!o) return;
                 if (o->hasAnim && (p.posFlags & 8) == 0) { o->rcDir = d & 31; }
@@ -512,8 +508,10 @@ void Run::execAction(Evt& a) {
     Obj* o = actObj;
     if (!o) return;
     switch (hi) {
-        case 0: return;
-        case 1: { int x, y, l, d; if (readPosition(this, a.p[0], x, y, l, d)) { if (a.p[0].posParent != -1 && (o->def->oeFlags & 2048)) { x -= winX; y -= winY; } o->x = x; o->y = y; } return; }
+        case 0:   // set a flag from a value: flag(n) = value != 0
+            if (a.p.size() >= 3) { unsigned bit = 1u << (evalInt(a.p[1]) & 31); if (evalInt(a.p[2])) o->flags |= bit; else o->flags &= ~bit; }
+            return;
+        case 1: { int x, y, l, d; if (readPosition(this, a.p[0], x, y, l, d)) { if (a.p[0].posParent == -1 && (o->def->oeFlags & 2048) && (winX || winY) && getenv("FNAF_ABSLOG")) LOG("ABS setpos %s to %d,%d win %d,%d\n", o->def->name.c_str(), x, y, winX, winY); o->x = x; o->y = y; } return; }
         case 2: o->x = evalInt(a.p[0]); return;
         case 3: o->y = evalInt(a.p[0]); return;
         case 4: if (o->mv && o->mv->type == 5) pathStop(o); o->mvStopped = true; o->rcSpeed = 0; return;
@@ -872,5 +870,6 @@ bool Run::step() {
     runList(topList);
     for (Obj* o : objects) if (!o->dead && o->ext) o->ext->endLoop(this);
     flushDestroyed();
+    setWindow(dispX, dispY);   // the view moves once, after all events of this tick
     return !quit;
 }
