@@ -24,32 +24,31 @@ The game is played on the touch screen, like on Android. On top of that:
 | ○ | Back / close the window |
 | Left stick | Arcade joystick; look around the pizzeria; turn left / right in the office |
 | □ / △ | Office: computer / fan on and off |
-| Salvage room | Down: pick up the checklist (D-pad + ✕ tick a box, ○ puts it away); △ plays the next audio prompt; ✕ fires the taser |
+| Salvage room | Down: pick up the checklist (D-pad + ✕ tick a box, ○ puts it away); △ pauses / resumes the audio; ✕ fires the taser. Look at the checklist after each audio prompt, or the next one won't start |
 | Select | Office: mute the voice |
 | R1 + right stick | Move a cursor, R1 or ✕ taps where it points |
 | Start | Skip / leave, where the game allows it |
 
 ## Installation
 
-You need a Vita with HENkaku/Ensō and VitaShell. You also need a PC with Python 3.8+ and ffmpeg.
+You need a Vita with HENkaku/Ensō and VitaShell, and your own Pizzeria Simulator Android APK, **version 1.0.6**.
 
-1. **Get the APK.** Use the Pizzeria Simulator Android APK version 1.0.6 from your own purchase.
-2. **Build the game data on your PC.**
-   ```
-   pip install numpy pillow lz4
-   python tools/build_data.py fnafps.apk
-   ```
-   This creates `fnafps_data/game/` (about 100 MB) and takes a minute or two. `ffmpeg` must be on your PATH.
-3. **Copy the data to the Vita.** Copy the `game` folder to `ux0:data/fnafps/`, so you end up with `ux0:data/fnafps/game/game.ccn`.
-4. **Install the VPK.** Install `FNaFPS_Vita.vpk` from the [Releases](../../releases) page with VitaShell.
+1. From the [Releases](../../releases) page download **`FNaFPS_Vita.vpk`** and **`FNaFPS_Vita_DataTool.zip`**.
+2. Unzip the DataTool and put `FNaFPS_Vita.vpk` and your APK into its folder. Optional: add your own `icon.png` and `bg.png` for the LiveArea.
+3. Run the tool:
+   - **Windows:** double-click `convert.bat` (install Python from python.org first and tick *"Add python.exe to PATH"*)
+   - **Mac:** double-click `convert.command`
+   - **Linux / Android (Termux):** `sh convert.sh`
+4. Copy `fnafps_data/FNaFPS_Vita_full.vpk` to the Vita and install it with VitaShell.
 
-If the game says *"Game data not found"*, check the folder path from step 3.
+The step-by-step guide is in [`tools/TUTORIAL.md`](tools/TUTORIAL.md). The full VPK contains the game's files: keep it for yourself and don't share it.
 
-**Optional: a single VPK.** If you'd rather install one file instead of copying a folder, run:
+**By hand**, for example to keep the data outside the app:
 ```
-python tools/build_data.py fnafps.apk --vpk FNaFPS_Vita.vpk
+pip install -r tools/requirements.txt
+python tools/build_data.py fnafps.apk [--vpk FNaFPS_Vita.vpk]
 ```
-This also writes `fnafps_data/FNaFPS_Vita_full.vpk` with the data inside. Keep it for yourself. Don't share it, because it contains the game's files.
+Without `--vpk`, copy the `fnafps_data/game` folder to `ux0:data/fnafps/`, so you end up with `ux0:data/fnafps/game/game.ccn`, and install `FNaFPS_Vita.vpk`. If the game says *"Game data not found"*, check that path.
 
 ## Known limitations
 
@@ -82,6 +81,8 @@ The Linux build also runs headless for automated tests: `FNAF_HEADLESS=1 FNAF_SC
 | `src/plat_sdl.cpp` | SDL2 backend: rendering, input mapping, audio mixer, fonts (Vita and Linux) |
 | `patches/` | SDL2 Vita renderer patch for RGBA4444 textures |
 | `tools/build_data.py` | APK → Vita data: scaled, LZ4-compressed RGBA4444/RGB565 texture pack, OGG audio |
+| `tools/convert.bat`, `tools/convert.command`, `tools/convert.sh` | One-click data tool for Windows / Mac / Linux and Android |
+| `tools/customize_vpk.py` | Puts your own icon and LiveArea pictures into the VPK |
 | `tools/dev/` | Analysis scripts: `evdump.py` dumps a frame's events in readable form |
 
 ### Third-party code

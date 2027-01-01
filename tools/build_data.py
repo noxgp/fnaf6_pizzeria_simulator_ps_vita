@@ -7,7 +7,7 @@ usage:
 Writes <out>/game/ with:
     game.ccn      the game's application.ccn without its image bank
     images.pak    all images, pre-scaled to the Vita screen, in GPU texture formats
-    snd/sNNNN.ogg all sounds as Ogg Vorbis (needs ffmpeg on PATH)
+    snd/sNNNN.ogg all sounds as Ogg Vorbis (needs the soundfile and miniaudio packages, or ffmpeg on PATH)
 
 With --vpk, also writes <out>/FNaFPS_Vita_full.vpk: the given VPK with the data inside
 (installed to app0:data/). Keep that file for yourself: it contains the game's files.
@@ -132,6 +132,35 @@ def normalize_keys(d, oi_pos, hk, lk):
     return bytes(d)
 
 
+def to_ogg(src, dst):
+    """OGG files are copied as they are; WAV is encoded to Ogg Vorbis with soundfile (or ffmpeg if soundfile is missing)."""
+    if src.endswith('.ogg'):
+        with open(src, 'rb') as f, open(dst, 'wb') as g:
+            g.write(f.read())
+        return
+    if src.endswith('.mp3'):
+        try:   # pip install miniaudio soundfile (no ffmpeg needed)
+            import miniaudio, soundfile as sf
+            info = miniaudio.get_file_info(src)   # keep mono sounds mono and the original rate
+            dec = miniaudio.decode_file(src, output_format=miniaudio.SampleFormat.FLOAT32,
+                                        nchannels=info.nchannels, sample_rate=info.sample_rate)
+            pcm = np.frombuffer(dec.samples, dtype=np.float32).reshape(-1, dec.nchannels)
+            with sf.SoundFile(dst, 'w', dec.sample_rate, dec.nchannels, format='OGG', subtype='VORBIS') as f:
+                for i in range(0, len(pcm), 32768):   # in blocks: one big write crashes some libsndfile builds
+                    f.write(pcm[i:i + 32768])
+        except ImportError:
+            subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', src, '-c:a', 'libvorbis', '-q:a', '4', dst], check=True)
+        return
+    try:
+        import soundfile as sf
+        data, rate = sf.read(src, always_2d=True)
+        with sf.SoundFile(dst, 'w', rate, data.shape[1], format='OGG', subtype='VORBIS') as f:
+            for i in range(0, len(data), 32768):
+                f.write(data[i:i + 32768])
+    except ImportError:
+        subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', src, '-c:a', 'libvorbis', '-q:a', '4', dst], check=True)
+
+
 def align8(x):
     return (x + 7) & ~7
 
@@ -217,6 +246,9 @@ def main():
     game = os.path.join(args.out, 'game')
     os.makedirs(os.path.join(game, 'snd'), exist_ok=True)
 
+    if 'titlePizza.Active'.encode('utf-16-le') not in d and b'titlePizza.Active' not in d:
+        sys.exit('This is not the Pizzeria Simulator APK. You need the FNaF 6: Pizzeria Simulator Android APK, version 1.0.6.')
+
     oi_pos = img_pos = None
     for cid, p, sz in chunks(d):
         if cid == 0x2229:
@@ -281,9 +313,9 @@ def main():
             src = os.path.join(tmp, os.path.basename(nm))
             with open(src, 'wb') as f:
                 f.write(z.read(nm))
-            jobs.append(['ffmpeg', '-v', 'error', '-y', '-i', src, '-c:a', 'libvorbis', '-q:a', '4', dst])
+            jobs.append((src, dst))
         with Pool() as p:
-            p.map(subprocess.check_call, jobs)
+            p.starmap(to_ogg, jobs)
     print('  %d sounds' % len(names))
 
     if args.vpk:
